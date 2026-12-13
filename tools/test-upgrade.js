@@ -1,5 +1,6 @@
 #!/usr/bin/env node
-/* Simulate a pre-merge player (all 80 boards cleared) refreshing onto this build.
+/* Simulate a pre-merge player (all 80 boards cleared) refreshing onto this build (v5.6: 220 boards), a mid-board
+   save from the previous build resuming exactly, and a player who cleared all 110 boards continuing at 111.
    Run from repo root: node tools/test-upgrade.js
    Needs google-chrome and a free port. */
 'use strict';
@@ -17,10 +18,8 @@ const shots = path.join(tmp, 'shots');
 fs.mkdirSync(shots); fs.mkdirSync(profile); fs.mkdirSync(oldDir); fs.mkdirSync(newDir);
 
 execSync('git -C ' + JSON.stringify(root) + ' archive 8ba2f46 | tar -x -C ' + JSON.stringify(oldDir), { stdio: 'inherit' });
-execSync('git -C ' + JSON.stringify(root) + ' archive HEAD | tar -x -C ' + JSON.stringify(newDir), { stdio: 'inherit' });
-for (const f of ['src/app.js', 'src/progress.js', 'index.html']) {
-  fs.copyFileSync(path.join(root, f), path.join(newDir, f));
-}
+// the build under test: the working tree as it is (data, src, art, index.html), not just the last commit
+fs.cpSync(root, newDir, { recursive: true, filter: (src) => !/[\\/]\.git([\\/]|$)/.test(src) && !src.includes('node_modules') });
 fs.copyFileSync(path.join(root, 'tools/upgrade-runner.html'), path.join(tmp, 'upgrade-runner.html'));
 
 const types = { '.html': 'text/html', '.js': 'application/javascript', '.css': 'text/css', '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png', '.m4a': 'audio/mp4', '.webmanifest': 'application/manifest+json' };
@@ -125,7 +124,7 @@ function openWs(url) {
     await cdp.send('Page.enable');
     await cdp.send('Runtime.enable');
     await cdp.send('Page.navigate', { url: origin + '/upgrade-runner.html' });
-    const deadline = Date.now() + 25000;
+    const deadline = Date.now() + 60000;
     let title = '';
     while (Date.now() < deadline) {
       title = await cdp.eval('document.title') || '';

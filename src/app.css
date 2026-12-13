@@ -988,3 +988,44 @@ img.store-ico { background: none; }
 .reduce-motion .bcard .lock-pop { animation: lockAway .01s 0s both; }
 .reduce-motion .win-unlock.go .shackle, .reduce-motion .bcard .lock-pop .shackle { animation: none; transform: translateY(-2.5px) rotate(-38deg); }
 @media (prefers-reduced-motion: reduce) { .bcard.unlocking, .chap.opening, .win-unlock.go, .win-unlock.go .wu-lock { animation: none; } .win-unlock.go .shackle { animation: none; transform: translateY(-2.5px) rotate(-38deg); } .bcard .lock-pop { display: none; } }
+
+/* ---------- v5.6 board mechanics (boards 111-220) ---------- */
+.shelf-wrap { flex-direction: column; align-items: center; gap: 5px; }
+.mech-row { display: flex; gap: 6px; flex-wrap: wrap; justify-content: center; max-width: 100%; }
+.mech-row[hidden] { display: none; }
+.mech-chip { font: inherit; font-size: 11px; font-weight: 800; letter-spacing: .02em; color: var(--ink); background: rgba(255, 251, 242, .94); border: 1px solid rgba(43, 42, 40, .2); border-radius: 999px; padding: 3px 9px 3px 6px; display: inline-flex; align-items: center; gap: 4px; box-shadow: 0 1px 0 rgba(43, 42, 40, .14); cursor: pointer; white-space: nowrap; }
+.mech-chip i { font-style: normal; font-size: 12px; line-height: 1; }
+.mech-chip:active { transform: translateY(1px); }
+.mech-chip.mc-tight { background: #FCE6DC; border-color: rgba(217, 88, 59, .6); color: #8A2E16; }
+.mech-chip.mc-sleep { background: #ECE8FA; border-color: rgba(91, 76, 154, .45); color: #3E3270; }
+.mech-chip.mc-yarn { background: #FBE4E6; border-color: rgba(200, 68, 58, .45); color: #7D2620; }
+.mech-chip.mc-catnip { background: #E6F5DA; border-color: rgba(84, 150, 57, .5); color: #2F5E1E; }
+.shelf.tight { outline: 2px dashed rgba(217, 88, 59, .75); outline-offset: 4px; }
+@media (max-height: 720px) { .mech-chip { font-size: 10px; padding: 2px 7px 2px 5px; } .shelf-wrap { gap: 3px; } }
+/* sleeping cats: face-down blanket back until free */
+#board .tile.sleeping img, #board .tile.sleeping .mark, #board .tile.sleeping .glint, #board .tile.sleeping .nip-bound { visibility: hidden; }
+#board .tile.sleeping { background: url(../art/sleeping.svg) center 58% / 90% auto no-repeat, linear-gradient(155deg, #EEEAFB 0%, #DCD5F2 55%, #C9C0E8 100%); }
+#board .tile .zz { position: absolute; top: 3%; right: 7%; font-style: normal; font-weight: 900; color: #5B4C9A; font-size: calc(var(--tw) * .2); line-height: 1; pointer-events: none; z-index: 2; display: none; }
+#board .tile.sleeping .zz { display: block; }
+#board .tile .zz b { display: inline-block; animation: pjZz 2.4s ease-in-out infinite; }
+#board .tile .zz b:nth-child(2) { font-size: .78em; animation-delay: .35s; }
+#board .tile .zz b:nth-child(3) { font-size: .6em; animation-delay: .7s; }
+@keyframes pjZz { 0%, 100% { transform: translateY(1px); opacity: .45; } 50% { transform: translateY(-3px); opacity: 1; } }
+/* yarn-wrapped cats: strands over the face + a counter of matches still needed */
+#board .tile .yarn { position: absolute; inset: 0; border-radius: inherit; background: url(../art/yarn.svg) center / 100% 100% no-repeat; pointer-events: none; z-index: 2; font-style: normal; }
+#board .tile .yarn b { position: absolute; right: -7%; bottom: -6%; min-width: calc(var(--tw) * .38); height: calc(var(--tw) * .38); padding: 0 2px; box-sizing: border-box; border-radius: 999px; background: #C8443A; color: #FFFBF2; font-size: calc(var(--tw) * .23); font-weight: 900; display: flex; align-items: center; justify-content: center; box-shadow: 0 0 0 2px #FFFBF2, 0 2px 4px rgba(0, 0, 0, .28); }
+#board .tile .yarn.loose { opacity: .5; }
+#board .tile .yarn.loose b { background: #6E9F5B; }
+#board .tile.yarned img { filter: saturate(.7) brightness(.97); }
+/* catnip wildcards: leafy tile + glow ring; a bound catnip shows the cat it now plays as */
+.tile.catnip { background: radial-gradient(circle at 50% 42%, #F7FFEE 0%, #E2F5CF 58%, #C3E6A6 100%); outline: calc(var(--tw) * .045) solid #6FB24E; outline-offset: calc(var(--tw) * -.08); }
+#board .tile.catnip:not(.sleeping) img { animation: pjNip 2.6s ease-in-out infinite; }
+@keyframes pjNip { 0%, 100% { transform: none; filter: drop-shadow(0 0 0 rgba(111, 178, 78, 0)); } 50% { transform: scale(1.04); filter: drop-shadow(0 0 4px rgba(111, 178, 78, .9)); } }
+#board .tile .nip-bound { position: absolute; left: -8%; top: -6%; width: calc(var(--tw) * .48); height: calc(var(--tw) * .48); border-radius: 50%; background: #FFFBF2; box-shadow: 0 0 0 2px #6FB24E, 0 2px 4px rgba(0, 0, 0, .25); z-index: 2; overflow: hidden; pointer-events: none; display: flex; align-items: center; justify-content: center; }
+#board .tile .nip-bound img { width: 100%; height: 100%; animation: none; }
+.reduce-motion #board .tile .zz b, .reduce-motion #board .tile.catnip img { animation: none !important; }
+@media (prefers-reduced-motion: reduce) { #board .tile .zz b, #board .tile.catnip img { animation: none; } }
+/* home: mechanic icons on board cards, the mechanic note on chapter headers */
+.bcard .mech-icons { font-size: 11px; line-height: 1.1; margin-top: 2px; letter-spacing: 1px; }
+.bcard .mech-icons .mi { font-style: normal; }
+.chap-body .chap-mech { display: inline-block; font-style: normal; font-size: 11px; font-weight: 800; color: #FFFBF2; background: #3F7563; border-radius: 999px; padding: 1px 8px; margin: 3px 0 1px; }
