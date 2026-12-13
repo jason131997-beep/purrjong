@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
 <meta name="theme-color" content="#F6F0E4">
-<meta name="description" content="Purrjong — cozy cat mahjong solitaire. Send kitties to the shelf and match pairs across 110 boards in 11 chapters, and hunt for rare cats.">
+<meta name="description" content="Purrjong — cozy cat mahjong solitaire. Send kitties to the shelf and match pairs across 220 boards in 22 chapters, with sleeping cats, yarn, catnip wildcards and tight shelves, and hunt for rare cats.">
 <title>Purrjong: Cat Mahjong Puzzle</title>
 <link rel="icon" href="art/favicon.svg" type="image/svg+xml">
 <link rel="icon" href="art/favicon-32.png" type="image/png" sizes="32x32">
@@ -15,9 +15,9 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <meta name="apple-mobile-web-app-title" content="Purrjong">
-<meta name="purrjong-version" content="5.5.1-202611261630">
-<link rel="stylesheet" href="src/tile.css?v=5.5.1-202611261630">
-<link rel="stylesheet" href="src/app.css?v=5.5.1-202611261630">
+<meta name="purrjong-version" content="5.6.0-202612131300">
+<link rel="stylesheet" href="src/tile.css?v=5.6.0-202612131300">
+<link rel="stylesheet" href="src/app.css?v=5.6.0-202612131300">
 </head>
 <body>
 <div class="scene" id="scene" aria-hidden="true"></div>
@@ -82,6 +82,7 @@
       <button class="fish-chip" id="pursePlay" aria-label="Your fish: what they are for">🐟 <b id="fishPlay">0</b></button>
     </div>
     <div class="shelf-wrap" id="shelfWrap">
+      <div class="mech-row" id="mechRow" hidden></div>
       <div class="shelf" id="shelf" aria-label="Shelf">
         <span class="shelf-cap l" aria-hidden="true"></span>
         <div class="slots" id="slots"><div class="slot"></div><div class="slot"></div><div class="slot"></div><div class="slot"></div></div>
@@ -230,13 +231,13 @@
   <div class="toast" id="toast"></div>
 </div>
 
-<script src="data/data.js?v=5.5.1-202611261630"></script>
-<script src="src/core.js?v=5.5.1-202611261630"></script>
-<script src="src/rares.js?v=5.5.1-202611261630"></script>
-<script src="src/audio.js?v=5.5.1-202611261630"></script>
-<script src="src/haptics.js?v=5.5.1-202611261630"></script>
-<script src="src/monetize.js?v=5.5.1-202611261630"></script>
-<script src="src/progress.js?v=5.5.1-202611261630"></script>
-<script src="src/app.js?v=5.5.1-202611261630"></script>
+<script src="data/data.js?v=5.6.0-202612131300"></script>
+<script src="src/core.js?v=5.6.0-202612131300"></script>
+<script src="src/rares.js?v=5.6.0-202612131300"></script>
+<script src="src/audio.js?v=5.6.0-202612131300"></script>
+<script src="src/haptics.js?v=5.6.0-202612131300"></script>
+<script src="src/monetize.js?v=5.6.0-202612131300"></script>
+<script src="src/progress.js?v=5.6.0-202612131300"></script>
+<script src="src/app.js?v=5.6.0-202612131300"></script>
 </body>
 </html>

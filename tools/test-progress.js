@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-/* Unit tests for src/progress.js (v5.5.1 classic-campaign open). Run: node tools/test-progress.js */
+/* Unit tests for src/progress.js (v5.5.1 classic-campaign open, v5.6 220 boards). Run: node tools/test-progress.js */
 'use strict';
 const PG = require('../src/progress.js');
 const C = PG.CLASSIC_THROUGH;
@@ -60,6 +60,30 @@ eq('playTarget all cleared replays 110', PG.playTarget(all110, 110), { id: 110, 
 // unlockAll override
 ok('unlockAll opens 110', PG.isUnlocked(empty, 110, { unlockAll: true }));
 eq('chapter 11 open with override', PG.chapterLock({ from: 101, to: 110 }, empty, { unlockAll: true }), { locked: false, after: 100 });
+
+
+// v5.6: 220 boards. Boards 111-220 (chapters 12-22) keep unlocking one at a time after 110.
+const all110b = {}; for (let i = 1; i <= 110; i++) all110b[i] = true;
+ok('111 opens after 110', PG.isUnlocked(all110b, 111));
+ok('112 still locked after 110', !PG.isUnlocked(all110b, 112));
+eq('playTarget after 110 is 111 (220 total)', PG.playTarget(all110b, 220), { id: 111, replay: false });
+eq('newlyUnlocked 110 opens 111', PG.newlyUnlocked((() => { const c = {}; for (let i = 1; i <= 109; i++) c[i] = true; return c; })(), 110, 220), 111);
+eq('chapter 12 open after 110', PG.chapterLock({ from: 111, to: 120 }, all110b), { locked: false, after: 110 });
+eq('chapter 13 locked after 110', PG.chapterLock({ from: 121, to: 130 }, all110b), { locked: true, after: 120 });
+eq('fresh: chapter 12 locked', PG.chapterLock({ from: 111, to: 120 }, empty), { locked: true, after: 110 });
+eq('fresh: canStart 111 blocked', PG.canStart(111, { cleared: empty }, { total: 220 }).ok, false);
+eq('canStart 221 is no such board', PG.canStart(221, { cleared: all110b }, { total: 220 }), { ok: false, reason: 'No such board' });
+ok('classic 1-80 still always open with 220 boards', PG.isUnlocked(empty, 80) && !PG.isUnlocked(empty, 81));
+const all219 = {}; for (let i = 1; i <= 219; i++) all219[i] = true;
+eq('playTarget at 219 cleared is 220', PG.playTarget(all219, 220), { id: 220, replay: false });
+eq('newlyUnlocked 219 opens 220', PG.newlyUnlocked((() => { const c = {}; for (let i = 1; i <= 218; i++) c[i] = true; return c; })(), 219, 220), 220);
+const all220 = {}; for (let i = 1; i <= 220; i++) all220[i] = true;
+eq('playTarget all 220 cleared replays 220', PG.playTarget(all220, 220), { id: 220, replay: true });
+eq('newlyUnlocked 220 opens nothing', PG.newlyUnlocked(all219, 220, 220), null);
+eq('highestEarned after 110 is 111', PG.highestEarned(all110b, 220), 111);
+// skipped-around saves keep every cleared board plus the one after it
+const holes = { 5: true, 150: true };
+ok('cleared 150 stays open', PG.isUnlocked(holes, 150) && PG.isUnlocked(holes, 151) && !PG.isUnlocked(holes, 152));
 
 console.log(failed ? `\n${failed} failed` : '\nall progress tests ok');
 process.exit(failed ? 1 : 0);

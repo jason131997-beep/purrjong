@@ -10,6 +10,15 @@
  *   - v4 tray (shelf) play: tap a free tile to send it to a 4-slot tray; two matching tiles there break.
  *     Tray-aware deal generator (tap order + hold-limited pairing), tray solver, hints and shuffle.
  *     The classic pair generator/solver stay exported for tests and comparisons.
+ *   - v5.6 board mechanics (data-driven per board entry, all off for boards 1-110):
+ *       sleep: N            sleeping cats: face-down while blocked, awake (face shown) as soon as they are free
+ *       yarn: {count, max}  yarn-wrapped cats: tappable once the board has had k matches (k <= max, shown as a
+ *                           counter); if every free cat is still wrapped the yarn loosens, so yarn never soft-locks
+ *       catnip: 2           catnip wildcards: a catnip takes the oldest cat on the shelf (or waits on an empty shelf
+ *                           and takes the next cat). When a catnip takes cat A, the other catnip turns into an A, so
+ *                           parity always works out (two catnips also match each other)
+ *       shelfSize: 3        tight shelf: 3 slots, at most 2 cats can wait (a 3rd unmatched cat ends the round)
+ *     Mechanic tiles are picked from the generator's own winning tap order, so every deal stays provably clearable.
  */
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) module.exports = factory();
@@ -587,22 +596,273 @@
     return { solved: ok ? true : (aborted ? null : false), moves: ok ? moves.slice() : null, nodes };
   }
 
-  /** Tray deal: tap order + hold-limited pairing + trap-aware key grouping. */
+  // ---------------------------------------------------------------- v5.6 mechanics
+  const NIP = 'catnip';     // catnip wildcard face
+  const WILD = '*wild';     // match key of a catnip that is not bound to a cat yet
+  const NIP_DONE = '*gone'; // both catnips are used up
+  /** Board shelf size (shelfSize, or the older traySlots name), default 4. */
+  function boardSlots(board) { return (board && (board.shelfSize || board.traySlots)) || TRAY_SLOTS; }
+  /** Any v5.6 mechanic on this board (sleeping cats only change the view; yarn and catnip change the rules). */
+  function hasMech(board) { return !!(board && (board.sleep || board.yarn || board.catnip)); }
+  function rulesMech(board) { return !!(board && (board.yarn || board.catnip)); }
+
+  /**
+   * Catnip spots in a paired tap order: pairs whose opener is tapped onto an empty shelf and whose closer is the
+   * very next tap. Painting such a pair with catnip keeps the winning line valid under the real catnip rule.
+   */
+  function nipCandidates(order, pairs) {
+    const step = new Map(order.map((t, s) => [t, s]));
+    const diff = new Int32Array(order.length + 2);
+    for (const [o, c] of pairs) { diff[step.get(o)] += 1; diff[step.get(c)] -= 1; }
+    let run = 0; const before = new Int32Array(order.length);
+    for (let s = 0; s < order.length; s++) { before[s] = run; run += diff[s]; }
+    const out = [];
+    pairs.forEach(([o, c], p) => { if (step.get(c) === step.get(o) + 1 && before[step.get(o)] === 0) out.push(p); });
+    return out;
+  }
+
+  /** Swap faces so pairs[target] carries the catnip label (any key-to-pair assignment keeps the line valid). */
+  function moveNipTo(faces, pairs, target) {
+    const q = pairs.findIndex(([a]) => faces[a] === NIP);
+    if (q < 0 || q === target) return;
+    const [a, b] = pairs[target], [c, d] = pairs[q];
+    faces[c] = faces[a]; faces[d] = faces[b]; faces[a] = NIP; faces[b] = NIP;
+  }
+
+  /**
+   * Picks the sleeping and yarn tiles from the deal's own winning line (order = taps, pairs = [opener, closer]).
+   * A yarn tile needs k matches: k never exceeds the matches the line has made before that tile is tapped, so the
+   * line still works. Sleeping tiles are cats that start blocked. Returns { sleep: [tile], yarn: [[tile, k]] }.
+   */
+  function placeMech(geom, board, order, pairs, faces, rng) {
+    const n = geom.n, step = new Int32Array(n).fill(-1);
+    order.forEach((t, s) => { step[t] = s; });
+    const isCloser = new Uint8Array(n); for (const [, c] of pairs) isCloser[c] = 1;
+    const breaksBefore = new Int32Array(order.length + 1);
+    for (let s = 0; s < order.length; s++) breaksBefore[s + 1] = breaksBefore[s] + isCloser[order[s]];
+    const all = new Uint8Array(n).fill(1);
+    const freeAt = tapFreeSteps(geom, order, all);
+    const free0 = new Uint8Array(n); for (const t of freeList(geom, all)) free0[t] = 1;
+    const taken = new Uint8Array(n);
+    for (let i = 0; i < n; i++) if (faces[i] === NIP) taken[i] = 1;
+    const yarn = [];
+    const y = board.yarn;
+    if (y && y.count) {
+      const max = Math.max(1, y.max || 2);
+      // visible early (free at the start or soon after) and tapped late enough that the line has matches in hand
+      const cands = [];
+      for (let i = 0; i < n; i++) if (!taken[i] && breaksBefore[step[i]] >= 1) cands.push({ i, sc: freeAt[i] + (free0[i] ? -6 : 0) + rng.nextFloat() * 10 - geom.pos[i].z * 0.5 });
+      cands.sort((a, b) => a.sc - b.sc);
+      for (const c of cands) {
+        if (yarn.length >= y.count) break;
+        // keep yarn tiles apart a little so each one reads on its own
+        if (yarn.some(([t]) => Math.abs(geom.pos[t].x - geom.pos[c.i].x) < 2 && Math.abs(geom.pos[t].y - geom.pos[c.i].y) < 2)) continue;
+        const cap = Math.min(max, breaksBefore[step[c.i]]);
+        const k = Math.max(1, cap - (rng.nextFloat() < 0.35 ? 1 : 0));
+        yarn.push([c.i, k]); taken[c.i] = 1;
+      }
+    }
+    const sleep = [];
+    if (board.sleep) {
+      const cands = [];
+      for (let i = 0; i < n; i++) if (!taken[i] && !free0[i]) cands.push({ i, sc: rng.nextFloat() + (geom.above[i].length ? 0 : 0.6) });
+      cands.sort((a, b) => a.sc - b.sc);
+      for (const c of cands.slice(0, board.sleep)) { sleep.push(c.i); taken[c.i] = 1; }
+      sleep.sort((a, b) => a - b);
+    }
+    yarn.sort((a, b) => a[0] - b[0]);
+    return { sleep, yarn };
+  }
+
+  /** Tray deal: tap order + hold-limited pairing + trap-aware key grouping (+ v5.6 mechanic tiles). */
   function generateTrayDeal(layout, board, geom) {
     geom = geom || buildGeometry(layout.tiles);
     const n = geom.n;
     const labels = boardLabels(board);
-    const total = labels.reduce((a, l) => a + l.faces.length, 0);
-    if (total !== n) throw new Error(`board ${board.boardId}: ${n} tiles but labels cover ${total}`);
-    for (const l of labels) if (l.faces.length % 2) throw new Error(`board ${board.boardId}: odd copies of ${l.key}`);
-    const rng = new SplitMix64(board.seed);
-    const order = buildTapOrder(geom, new Uint8Array(n).fill(1), rng);
-    const hold = Math.max(1, Math.min(board.hold || 2, (board.traySlots || TRAY_SLOTS) - 1));
-    const freeAt = tapFreeSteps(geom, order, new Uint8Array(n).fill(1));
-    const { pairs, maxOpen } = pairTapOrder(order, rng, hold, board.closeBias == null ? 0.5 : board.closeBias, [], board.deep || 0, freeAt);
-    const faces = new Array(n);
-    const { traps } = assignFaces(geom, pairs, labels, rng, board.trapDensity || 0, faces, board.spread || 0);
-    return { faces, solution: order, pairs, traps, maxOpen, attempts: 1 };
+    const nip = board.catnip ? 2 : 0;
+    if (board.catnip && board.catnip !== 2) throw new Error('board ' + board.boardId + ': catnip boards have exactly 2 catnips');
+    const total = labels.reduce((a, l) => a + l.faces.length, 0) + nip;
+    if (total !== n) throw new Error('board ' + board.boardId + ': ' + n + ' tiles but labels cover ' + total);
+    for (const l of labels) if (l.faces.length % 2) throw new Error('board ' + board.boardId + ': odd copies of ' + l.key);
+    const hold = Math.max(1, Math.min(board.hold || 2, boardSlots(board) - 1));
+    for (let attempt = 0; ; attempt++) {
+      if (attempt > 80) throw new Error('board ' + board.boardId + ': no catnip spot in 80 deals');
+      // attempt 0 is the classic deal, unchanged for boards 1-110
+      const rng = new SplitMix64(attempt ? deriveSeed(board.seed, 900 + attempt) : board.seed);
+      const order = buildTapOrder(geom, new Uint8Array(n).fill(1), rng);
+      const freeAt = tapFreeSteps(geom, order, new Uint8Array(n).fill(1));
+      const { pairs, maxOpen } = pairTapOrder(order, rng, hold, board.closeBias == null ? 0.5 : board.closeBias, [], board.deep || 0, freeAt);
+      const mrng = hasMech(board) ? new SplitMix64(deriveSeed(board.seed, 500 + attempt)) : null;
+      let nipPair = -1;
+      if (nip) {
+        const cands = nipCandidates(order, pairs);
+        if (!cands.length) continue;
+        // prefer a catnip spot mid-board (not the opening taps, not the last few)
+        const step = new Map(order.map((t, s) => [t, s]));
+        const mid = cands.filter((p) => { const s = step.get(pairs[p][0]); return s > n * 0.15 && s < n * 0.8; });
+        const pool = mid.length ? mid : cands;
+        nipPair = pool[mrng.nextInt(pool.length)];
+      }
+      const faces = new Array(n);
+      const labs = nip ? labels.concat([{ key: NIP, faces: [NIP, NIP] }]) : labels;
+      const { traps } = assignFaces(geom, pairs, labs, rng, board.trapDensity || 0, faces, board.spread || 0);
+      if (nip) moveNipTo(faces, pairs, nipPair);
+      const deal = { faces, solution: order, pairs, traps, maxOpen, attempts: attempt + 1 };
+      if (mrng) deal.mech = placeMech(geom, board, order, pairs, faces, mrng);
+      return deal;
+    }
+  }
+
+  /**
+   * Mechanics-aware tray solver (yarn locks, catnip wildcards, any shelf size). DFS over single taps with a
+   * failed-state memo; the state is the board, the shelf (in order while an unbound catnip is around: a catnip
+   * takes the OLDEST shelf cat) and the catnip binding. Matches so far follow from board + shelf.
+   * opts: { slots (most cats that may wait = shelf size - 1), maxNodes, rank, tray: [tile ids, oldest first],
+   *         yarn: Int array (k per tile, 0 = none), breaks: matches made so far, bind: null | key | '*gone' }
+   * Returns { solved: true|false|null(budget), moves: [tile...], nodes }.
+   */
+  function solveMech(geom, faces, presentIn, opts) {
+    opts = opts || {};
+    const slots = opts.slots || TRAY_HOLD;
+    const maxNodes = opts.maxNodes || 200000;
+    const n = geom.n;
+    const present = Uint8Array.from(presentIn || new Uint8Array(n).fill(1));
+    const yarn = opts.yarn || null;
+    const keyIds = new Map(); const key = new Int32Array(n); const isNip = new Uint8Array(n);
+    for (let i = 0; i < n; i++) {
+      if (faces[i] === NIP) { isNip[i] = 1; key[i] = -1; continue; }
+      const k = matchKey(faces[i]); if (!keyIds.has(k)) keyIds.set(k, keyIds.size); key[i] = keyIds.get(k);
+    }
+    const WK = 1 << 20; // the wildcard key id
+    let bind = -1; // -1 unbound, -2 used up, >= 0 the key the remaining catnip plays as
+    if (opts.bind === NIP_DONE) bind = -2;
+    else if (opts.bind != null) { if (!keyIds.has(opts.bind)) keyIds.set(opts.bind, keyIds.size); bind = keyIds.get(opts.bind); }
+    const keyOfT = (i) => (isNip[i] ? (bind >= 0 ? bind : WK) : key[i]);
+    const tray = (opts.tray || []).map((t) => ({ tile: t, k: keyOfT(t) }));
+    if (tray.length > slots) return { solved: false, moves: null, nodes: 0 };
+    let remaining = 0; for (let i = 0; i < n; i++) remaining += present[i];
+    let breaks = opts.breaks || 0;
+    const rank = opts.rank || null;
+    const failed = new Set();
+    const moves = [];
+    let nodes = 0, aborted = false;
+    const nipLive = () => { if (bind !== -1) return false; for (let i = 0; i < n; i++) if (isNip[i] && present[i]) return true; return tray.some((e) => e.k === WK); };
+    const stateKey = () => {
+      let s = '';
+      for (let i = 0; i < n; i += 16) { let v = 0; for (let b = 0; b < 16 && i + b < n; b++) if (present[i + b]) v |= 1 << b; s += String.fromCharCode(v); }
+      const ks = tray.map((e) => e.k);
+      if (!nipLive()) ks.sort((a, b) => a - b);
+      return s + '|' + ks.join(',') + '|' + bind;
+    };
+    const matchIdx = (ki) => {
+      if (!tray.length) return -1;
+      const w = tray.findIndex((e) => e.k === WK);
+      if (w >= 0) return w;
+      if (ki === WK) return 0;
+      return tray.findIndex((e) => e.k === ki);
+    };
+    function doTap(i) {
+      const ki = keyOfT(i), j = matchIdx(ki);
+      const rec = { i, j, p: null, b: bind };
+      present[i] = 0; remaining--; moves.push(i);
+      if (j >= 0) {
+        const p = tray[j]; tray.splice(j, 1); rec.p = p; breaks++;
+        if (ki === WK && p.k === WK) bind = -2; else if (ki === WK) bind = p.k; else if (p.k === WK) bind = ki;
+      } else tray.push({ tile: i, k: ki });
+      return rec;
+    }
+    function undoTap(rec) {
+      present[rec.i] = 1; remaining++; moves.pop();
+      if (rec.j >= 0) { tray.splice(rec.j, 0, rec.p); breaks--; bind = rec.b; } else tray.pop();
+    }
+    const unlockedStrict = (i) => !yarn || !yarn[i] || yarn[i] <= breaks;
+    const opened = (i) => geom.below[i].length + geom.pos[i].z + (geom.left[i].length + geom.right[i].length) * 0.5;
+    function dfs() {
+      if (remaining === 0) return true;
+      if (++nodes > maxNodes) { aborted = true; return false; }
+      const sk = stateKey();
+      if (failed.has(sk)) return false;
+      const free = [];
+      for (let i = 0; i < n; i++) if (present[i] && isFreeIn(geom, present, i)) free.push(i);
+      let tappable = free.filter(unlockedStrict);
+      if (!tappable.length) tappable = free; // every free cat is wrapped: the yarn loosens
+      // safe move (only once no unbound catnip is around): every remaining copy of a key is tappable
+      if (!nipLive()) {
+        const cnt = new Map(), ok = new Map();
+        for (let i = 0; i < n; i++) if (present[i]) { const k = keyOfT(i); cnt.set(k, (cnt.get(k) || 0) + 1); }
+        for (const i of free) if (unlockedStrict(i)) { const k = keyOfT(i); if (!ok.has(k)) ok.set(k, []); ok.get(k).push(i); }
+        for (const [k, list] of ok) {
+          if (list.length !== cnt.get(k)) continue;
+          const held = tray.some((e) => e.k === k);
+          if (!held && tray.length + 1 > slots) continue;
+          const recs = list.map(doTap);
+          if (dfs()) return true;
+          for (let t = recs.length - 1; t >= 0; t--) undoTap(recs[t]);
+          if (!aborted) failed.add(sk);
+          return false;
+        }
+      }
+      const cands = [];
+      for (const i of tappable) {
+        const ki = keyOfT(i), j = matchIdx(ki);
+        if (j < 0 && tray.length + 1 > slots) continue;
+        let pri;
+        if (j >= 0) pri = 0;
+        else pri = tappable.some((u) => u !== i && keyOfT(u) === ki) ? 1 : 2;
+        if (ki === WK) pri = j >= 0 ? 0.5 : 3; // keep catnips for when they help
+        cands.push([i, pri]);
+      }
+      if (rank) cands.sort((p, q) => rank[p[0]] - rank[q[0]]);
+      else cands.sort((p, q) => p[1] - q[1] || opened(q[0]) - opened(p[0]));
+      for (const [i] of cands) {
+        const rec = doTap(i);
+        if (dfs()) return true;
+        undoTap(rec);
+        if (aborted) return false;
+      }
+      failed.add(sk);
+      return false;
+    }
+    const ok = dfs();
+    return { solved: ok ? true : (aborted ? null : false), moves: ok ? moves.slice() : null, nodes };
+  }
+
+  /**
+   * Joint tap order + hold-limited pairing for a mechanics re-deal (Shuffle): walks the board picking tappable
+   * tiles (yarn-aware: a yarn tile is only picked once the pairing has made its k matches), deciding open/close
+   * as it goes. initialOpen: shelf tiles; forceFirst: the first tap must close initialOpen[0] (a catnip waiting
+   * on the shelf takes whatever comes next). Returns { order, pairs, trayClosers, nipCands } or null.
+   */
+  function buildPairedOrder(geom, presentIn, rng, o) {
+    const present = Uint8Array.from(presentIn);
+    let left = 0; for (let i = 0; i < geom.n; i++) left += present[i];
+    const open = (o.initialOpen || []).map((t) => ({ tile: t, tray: true, at: -1, empty: false }));
+    const order = [], pairs = [], trayClosers = {}, nipCands = [];
+    let breaks = o.breaks || 0;
+    while (left > 0) {
+      const free = freeList(geom, present);
+      let pool = o.yarn ? free.filter((i) => !o.yarn[i] || o.yarn[i] <= breaks) : free;
+      const locked = pool.length < free.length;
+      if (!pool.length) pool = free;
+      const w = pool.map((i) => 1 + geom.pos[i].z * 2 + geom.below[i].length * 0.5 + (geom.left[i].length + geom.right[i].length) * 0.25);
+      const i = weightedPick(pool, w, rng, -1);
+      const t = order.length, r = left;
+      const canOpen = open.length < o.hold && open.length <= r - 2;
+      let close;
+      if (!open.length) close = false;
+      else if (t === 0 && o.forceFirst) close = true;
+      else if (!canOpen) close = true;
+      else close = rng.nextFloat() < (locked ? Math.max(0.7, o.closeBias) : o.closeBias);
+      if (close) {
+        const k = t === 0 && o.forceFirst ? 0 : rng.nextInt(open.length);
+        const op = open[k]; open.splice(k, 1); breaks++;
+        if (op.tray) trayClosers[op.tile] = i;
+        else { if (op.at === t - 1 && op.empty) nipCands.push(pairs.length); pairs.push([op.tile, i]); }
+      } else open.push({ tile: i, at: t, tray: false, empty: open.length === 0 });
+      present[i] = 0; order.push(i); left--;
+    }
+    if (open.length) return null;
+    return { order, pairs, trayClosers, nipCands };
   }
 
   // ---------------------------------------------------------------- Game
@@ -617,9 +877,17 @@
       this.board = board;
       this.geom = buildGeometry(layout.tiles);
       if (this.geom.errors.length) throw new Error(this.geom.errors.join('; '));
-      this.slots = opts.slots || board.traySlots || TRAY_SLOTS;
+      this.slots = opts.slots || boardSlots(board);
       const deal = opts.faces ? { faces: opts.faces.slice(), solution: null } : generateTrayDeal(layout, board, this.geom);
       this.faces = deal.faces;
+      // v5.6 mechanics: sleeping / yarn tiles are fixed board spots; catnip is a face (it moves with Shuffle)
+      this.mech = hasMech(board);
+      this.rules = rulesMech(board);   // yarn or catnip: the mechanics-aware solver drives hints, shuffle and finish
+      this.sleep = new Uint8Array(this.geom.n);
+      this.yarn = new Int16Array(this.geom.n);
+      const m = opts.mech || deal.mech || (this.mech ? generateTrayDeal(layout, board, this.geom).mech : null);
+      if (m) { for (const t of m.sleep || []) this.sleep[t] = 1; for (const [t, k] of m.yarn || []) this.yarn[t] = k; }
+      this.nipBind = null;           // catnip: null = unbound, a match key = the other catnip plays as that cat, '*gone'
       this.solution = deal.solution; // tap order (tile ids) that clears the board within the tray
       this.present = new Uint8Array(this.geom.n).fill(1);
       this.tray = [];                // tile ids on the shelf, left to right
@@ -645,15 +913,43 @@
       if (anyPresent(this.geom.left[i], this.present) && anyPresent(this.geom.right[i], this.present)) return 'sides';
       return null;
     }
-    /** Index of the tray tile that tile i would break with, or -1. */
+    /** Match key of tile i in play: an unbound catnip is the wildcard, a bound one plays as its cat. */
+    keyOf(i) { const f = this.faces[i]; return f === NIP ? (this.nipBind && this.nipBind !== NIP_DONE ? this.nipBind : WILD) : matchKey(f); }
+    isNip(i) { return this.faces[i] === NIP; }
+    sameKey(a, b) { return this.keyOf(a) === this.keyOf(b); }
+    /** Index of the tray tile that tile i would break with, or -1. A catnip on the shelf takes the next cat;
+     *  a catnip tapped onto a busy shelf takes the oldest cat there. */
     trayMatch(i) {
-      const k = matchKey(this.faces[i]);
-      for (let t = 0; t < this.tray.length; t++) if (matchKey(this.faces[this.tray[t]]) === k) return t;
+      if (!this.tray.length) return -1;
+      for (let t = 0; t < this.tray.length; t++) if (this.keyOf(this.tray[t]) === WILD) return t;
+      const k = this.keyOf(i);
+      if (k === WILD) return 0;
+      for (let t = 0; t < this.tray.length; t++) if (this.keyOf(this.tray[t]) === k) return t;
       return -1;
     }
     get trayFull() { return this.tray.length >= this.slots; }
-    /** Free and the round is still on. Any free cat can go up; the one that fills the shelf ends the round. */
-    canTap(i) { return !!this.present[i] && !this.over && this.isFree(i); }
+    /** Sleeping cat still face-down: present and not free yet (it wakes the moment it is free; undo re-covers it). */
+    isHidden(i) { return !!this.sleep[i] && !!this.present[i] && !this.isFree(i); }
+    /** Matches still needed before yarn tile i unwraps (0 = not wrapped / unwrapped). */
+    yarnLeft(i) { return this.yarn[i] ? Math.max(0, this.yarn[i] - this.moves) : 0; }
+    /** Every free cat is still wrapped in yarn: the yarn loosens so the board can never lock up. */
+    yarnLoose() {
+      let any = false;
+      for (let i = 0; i < this.geom.n; i++) if (this.present[i] && this.isFree(i)) { any = true; if (!this.yarnLeft(i)) return false; }
+      return any;
+    }
+    yarnLocked(i) { return this.yarnLeft(i) > 0 && !this.yarnLoose(); }
+    /** Free, not tied up in yarn, and the round is still on. Any free cat can go up; the one that fills the shelf ends the round. */
+    canTap(i) { return !!this.present[i] && !this.over && this.isFree(i) && (!this.yarn[i] || !this.yarnLocked(i)); }
+    /** Solver options for the live state (mechanics boards). */
+    solveOpts(extra) {
+      return Object.assign({ slots: this.hold, tray: this.tray.slice(), yarn: this.yarn, breaks: this.moves, bind: this.nipBind, rank: this.solutionRank() }, extra || {});
+    }
+    /** Tray-aware solve from the live state with whichever solver fits the board. */
+    solveLive(extra) {
+      if (this.rules) return solveMech(this.geom, this.faces, this.present, this.solveOpts(extra));
+      return solveTray(this.geom, this.faces, this.present, Object.assign({ slots: this.hold, rank: this.solutionRank() }, extra || {}));
+    }
     legalTaps() { return this.freeTiles().filter((i) => this.canTap(i)); }
     /**
      * Tap tile i: it leaves the board for the tray. Returns null if illegal, else
@@ -662,16 +958,27 @@
     tap(i) {
       if (!this.canTap(i)) return null;
       const j = this.trayMatch(i);
+      const nb = this.nipBind;
+      let bound = null;
+      if (j >= 0 && (this.faces[i] === NIP || this.faces[this.tray[j]] === NIP)) {
+        const ki = this.keyOf(i), kp = this.keyOf(this.tray[j]);
+        if (ki === WILD && kp === WILD) this.nipBind = NIP_DONE;
+        else if (ki === WILD) bound = this.nipBind = kp;
+        else if (kp === WILD) bound = this.nipBind = ki;
+        // a catnip that took cat A turns the other catnip into an A (if both were used, nothing is left to bind)
+        if (bound && !this.faces.some((f, t) => f === NIP && t !== i && t !== this.tray[j] && (this.present[t] || this.tray.includes(t)))) { this.nipBind = NIP_DONE; bound = null; }
+      }
       this.present[i] = 0; this.taps++;
       let h;
       if (j >= 0) { const partner = this.tray[j]; this.tray.splice(j, 1); this.moves++; h = { type: 'tap', tile: i, partner, at: j }; }
       else { this.tray.push(i); h = { type: 'tap', tile: i, partner: -1, at: this.tray.length - 1 }; }
+      if (nb !== this.nipBind) h.nb = nb;
       this.history.push(h);
-      return { tile: i, broke: h.partner >= 0, partner: h.partner, at: h.at };
+      return { tile: i, broke: h.partner >= 0, partner: h.partner, at: h.at, bound };
     }
     /** Convenience for tests/tools: tap a then b; b must break with a (or with a tray copy). */
     match(a, b) {
-      if (a === b || !facesMatch(this.faces[a], this.faces[b]) || !this.canTap(a)) return false;
+      if (a === b || !this.sameKey(a, b) || !this.canTap(a)) return false;
       const ra = this.tap(a);
       if (!ra) return false;
       if (ra.broke || !this.canTap(b)) { this.undo(); return false; }
@@ -683,6 +990,7 @@
     undo() {
       const h = this.history.pop();
       if (!h) return null;
+      if ('nb' in h) this.nipBind = h.nb;
       if (h.type === 'tap') {
         this.present[h.tile] = 1; this.taps--;
         if (h.partner >= 0) { this.tray.splice(h.at, 0, h.partner); this.moves--; }
@@ -717,10 +1025,18 @@
     canAutoFinish() {
       if (this.remaining === 0) return false;
       for (let i = 0; i < this.geom.n; i++) if (this.present[i] && !this.isFree(i)) return false;
-      return true;
+      return !this.rules || this.autoFinishTaps().length > 0;
     }
     /** Tap order that clears an all-free board: first drain the shelf, then pairs (top tiles first). */
     autoFinishTaps() {
+      if (this.rules) {
+        // mechanics: the solver finds the order (yarn counts and catnips included); cached per state
+        if (this.remaining === 0) return [];
+        for (let i = 0; i < this.geom.n; i++) if (this.present[i] && !this.isFree(i)) return [];
+        const sk = this.taps + '|' + this.moves + '|' + this.history.length + '|' + this.shuffleCount + '|' + this.tray.join(',');
+        if (this._finKey !== sk) { const r = this.over ? { solved: false } : solveMech(this.geom, this.faces, this.present, this.solveOpts({ maxNodes: 20000, rank: null })); this._finKey = sk; this._fin = r.solved === true ? r.moves : []; }
+        return this._fin.slice();
+      }
       if (!this.canAutoFinish()) return [];
       const idx = [];
       for (let i = 0; i < this.geom.n; i++) if (this.present[i]) idx.push(i);
@@ -739,7 +1055,7 @@
       return rank;
     }
     /** true / false / null (unknown within budget), from the current board + tray. */
-    isSolvable(maxNodes) { if (this.over) return false; return solveTray(this.geom, this.faces, this.present, { slots: this.hold, maxNodes: maxNodes || 100000, rank: this.solutionRank() }).solved; }
+    isSolvable(maxNodes) { if (this.over) return false; return this.solveLive({ maxNodes: maxNodes || 100000 }).solved; }
     /**
      * Hint: the next tap of a winning line from the current board + tray (truthful: proven by a full
      * tray-aware solve, guided by the known tap order so it stays fast).
@@ -756,16 +1072,16 @@
         const j = this.trayMatch(t);
         // the twin to glow is only named when it is free right now (a twin that the paw cat sits on would
         // read as "tap this" while it is still buried; the app then looks for another free twin)
-        const withT = j >= 0 ? [this.tray[j]] : (moves.length > 1 && facesMatch(this.faces[moves[1]], this.faces[t]) && this.isFree(moves[1]) ? [moves[1]] : []);
+        const withT = j >= 0 ? [this.tray[j]] : (moves.length > 1 && this.keyOf(moves[1]) === this.keyOf(t) && this.keyOf(t) !== WILD && this.isFree(moves[1]) ? [moves[1]] : []);
         return { tile: t, with: withT, onTray: j >= 0, safe, boardSolvable: safe };
       };
-      const r = solveTray(this.geom, this.faces, this.present, { slots: this.hold, maxNodes: budget, rank: this.solutionRank() });
+      const r = this.solveLive({ maxNodes: budget });
       if (r.solved === true) {
         // prefer breaking with a shelf cat when that also keeps a win open (reads naturally to players)
         if (this.trayMatch(r.moves[0]) < 0) {
           for (const t of legal.filter((x) => this.trayMatch(x) >= 0).slice(0, 4)) {
             this.tap(t);
-            const q = solveTray(this.geom, this.faces, this.present, { slots: this.hold, maxNodes: 4000, rank: this.solutionRank() });
+            const q = this.solveLive({ maxNodes: 4000 });
             this.undo();
             if (q.solved === true) return pack([t].concat(q.moves), true);
           }
@@ -782,7 +1098,7 @@
       const small = Math.max(3000, Math.floor(budget / Math.max(4, order.length)));
       for (const t of order) {
         const res = this.tap(t);
-        const q = this.over ? { solved: false } : solveTray(this.geom, this.faces, this.present, { slots: this.hold, maxNodes: small });
+        const q = this.over ? { solved: false } : this.solveLive({ maxNodes: small, rank: null });
         if (res) this.undo();
         if (res && q.solved === true) return pack([t].concat(q.moves), true);
       }
@@ -809,7 +1125,7 @@
           for (const c of this.geom.below[t]) if (this.present[c] && this.blockReason(c) === 'covered') { blocked = c; break; }
           if (blocked < 0) continue;
         }
-        const twins = free.filter((u) => u !== t && freeSet.has(u) && facesMatch(this.faces[u], this.faces[t]));
+        const twins = free.filter((u) => u !== t && freeSet.has(u) && this.sameKey(u, t));
         cands.push({ tile: t, twins, blocked });
       }
       if (!cands.length) return null;
@@ -834,6 +1150,7 @@
      * full tray too (the first taps then break with shelf tiles).
      */
     shuffle() {
+      if (this.rules) return this.shuffleMech();
       const rng = new SplitMix64(deriveSeed(this.board.seed || 1, 1000 + this.shuffleCount));
       const order = buildTapOrder(this.geom, this.present, rng);
       if (!order.length) return false;
@@ -859,11 +1176,79 @@
       this.history.push({ type: 'shuffle', prevFaces, prevSolution });
       return true;
     }
+    /**
+     * v5.6 Shuffle on yarn / catnip boards: a yarn-aware joint tap order + pairing over the board as it is, shelf
+     * keys handed to their closers, unbound catnips put on a back-to-back pair tapped onto an empty shelf (a bound
+     * catnip is dealt as a copy of its cat), then the new deal is proven clearable from the live state by the
+     * mechanics solver (guided by the new order). Tries a few re-deals; false if none could be proven.
+     */
+    shuffleMech() {
+      const geom = this.geom, n = geom.n;
+      const prevFaces = this.faces.slice(), prevSolution = this.solution;
+      const hold = Math.max(1, Math.min(this.board.hold || 2, this.hold));
+      const trayNip = this.tray.findIndex((t) => this.keyOf(t) === WILD);
+      for (let attempt = 0; attempt < 24; attempt++) {
+        const rng = new SplitMix64(deriveSeed(this.board.seed || 1, 1000 + this.shuffleCount * 97 + attempt));
+        const built = buildPairedOrder(geom, this.present, rng, { hold, closeBias: this.board.closeBias == null ? 0.5 : this.board.closeBias, initialOpen: this.tray.slice(), forceFirst: trayNip >= 0, yarn: this.yarn, breaks: this.moves });
+        if (!built) continue;
+        const byKey = new Map();
+        for (let i = 0; i < n; i++) if (this.present[i]) { const k = this.keyOf(i); if (!byKey.has(k)) byKey.set(k, []); byKey.get(k).push(this.faces[i]); }
+        const faces = this.faces.slice();
+        let ok = true;
+        for (const t of this.tray) {
+          const closer = built.trayClosers[t];
+          if (closer == null) { ok = false; break; }
+          const k = this.keyOf(t);
+          if (k === WILD) {
+            // a catnip waiting on the shelf takes the first tap: deal that tile a cat X, and the catnip still on
+            // the board (which will then play as X) joins X's copies
+            const keys = [...byKey.keys()].filter((q) => q !== WILD && byKey.get(q).length >= 2);
+            if (!keys.length) { ok = false; break; }
+            const x = keys[rng.nextInt(keys.length)], list = byKey.get(x);
+            faces[closer] = list.splice(rng.nextInt(list.length), 1)[0];
+            const wl = byKey.get(WILD) || [];
+            for (const f of wl) list.push(f);
+            byKey.delete(WILD);
+          } else {
+            const list = byKey.get(k);
+            if (!list || !list.length) { ok = false; break; }
+            faces[closer] = list.splice(rng.nextInt(list.length), 1)[0];
+          }
+        }
+        if (!ok) continue;
+        let nipPair = -1;
+        const wl = byKey.get(WILD);
+        if (wl && wl.length) {
+          if (wl.length !== 2) continue;
+          const cands = built.nipCands.filter((p) => built.pairs[p].every((t) => !this.yarn[t] && !this.sleep[t]));
+          if (!cands.length) continue;
+          nipPair = cands[rng.nextInt(cands.length)];
+        }
+        const labels = [...byKey.entries()].filter(([, f]) => f.length).map(([key, f]) => ({ key, faces: f }));
+        if (labels.some((l) => l.faces.length % 2)) continue;
+        try { assignFaces(geom, built.pairs, labels, rng, this.board.trapDensity || 0, faces, this.board.spread || 0, this.present); } catch (e) { continue; }
+        if (nipPair >= 0) moveNipTo(faces, built.pairs, nipPair);
+        const rank = new Int32Array(n).fill(1 << 30);
+        built.order.forEach((t, s) => { rank[t] = s; });
+        const r = solveMech(geom, faces, this.present, { slots: this.hold, tray: this.tray.slice(), yarn: this.yarn, breaks: this.moves, bind: this.nipBind, rank, maxNodes: 30000 });
+        if (r.solved !== true) continue;
+        this.faces = faces;
+        this.solution = built.order;
+        this.shuffleCount++;
+        this._finKey = null;
+        this.history.push({ type: 'shuffle', prevFaces, prevSolution });
+        return true;
+      }
+      return false;
+    }
     serialize() {
-      return { v: 2, boardId: this.board.boardId, layoutId: this.layout.layoutId, faces: this.faces.slice(), present: Array.from(this.present), tray: this.tray.slice(), slots: this.slots, revives: this.revives, history: this.history.map((h) => Object.assign({}, h)), shuffleCount: this.shuffleCount, moves: this.moves, taps: this.taps, solution: this.solution ? this.solution.slice() : null };
+      const mech = this.mech ? { sleep: [], yarn: [] } : null;
+      if (mech) for (let i = 0; i < this.geom.n; i++) { if (this.sleep[i]) mech.sleep.push(i); if (this.yarn[i]) mech.yarn.push([i, this.yarn[i]]); }
+      return { v: 2, nipBind: this.nipBind, mech, boardId: this.board.boardId, layoutId: this.layout.layoutId, faces: this.faces.slice(), present: Array.from(this.present), tray: this.tray.slice(), slots: this.slots, revives: this.revives, history: this.history.map((h) => Object.assign({}, h)), shuffleCount: this.shuffleCount, moves: this.moves, taps: this.taps, solution: this.solution ? this.solution.slice() : null };
     }
     static restore(layout, board, s) {
-      const g = new Game(layout, board, { faces: s.faces, slots: s.slots });
+      const g = new Game(layout, board, { faces: s.faces, slots: s.slots, mech: s.mech || null });
+      g.nipBind = s.nipBind == null ? null : s.nipBind;
       g.present = Uint8Array.from(s.present);
       g.tray = (s.tray || []).slice();
       g.history = s.history || [];
@@ -876,5 +1261,6 @@
     }
   }
 
-  return { BONUS_SETS, TRAY_SLOTS, TRAY_HOLD, matchKey, facesMatch, SplitMix64, deriveSeed, buildGeometry, isFreeIn, isFreeZ1, freeList, buildRemovalOrder, buildTapOrder, pairTapOrder, tapFreeSteps, heldKeys, checkTaps, freeSteps, trapScore, groupPairs, assignFaces, boardLabels, boardTileCount, generateDeal, generateTrayDeal, solve, solveTray, Game };
+  return { BONUS_SETS, TRAY_SLOTS, TRAY_HOLD, matchKey, facesMatch, SplitMix64, deriveSeed, buildGeometry, isFreeIn, isFreeZ1, freeList, buildRemovalOrder, buildTapOrder, pairTapOrder, tapFreeSteps, heldKeys, checkTaps, freeSteps, trapScore, groupPairs, assignFaces, boardLabels, boardTileCount, generateDeal, generateTrayDeal, solve, solveTray, Game,
+    NIP, WILD, NIP_DONE, boardSlots, hasMech, rulesMech, nipCandidates, placeMech, solveMech, buildPairedOrder };
 });

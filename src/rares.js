@@ -25,7 +25,7 @@
   const PITY_STEP = 0.015;      // +1.5 points of total rare chance per board without a rare...
   const PITY_MAX = 0.15;        // ...up to +15 points
   const HARD_MULT = 1.25;       // Hard boards roll a little better
-  const BONUS = { 'spring': 1, 'summer': 1, 'autumn': 1, 'winter': 1, 'lucky-white': 1, 'lucky-gold': 1, 'lucky-black': 1, 'lucky-jade': 1 };
+  const BONUS = { 'catnip': 1, 'spring': 1, 'summer': 1, 'autumn': 1, 'winter': 1, 'lucky-white': 1, 'lucky-gold': 1, 'lucky-black': 1, 'lucky-jade': 1 };
 
   /** Per-tier odds for one board start. pity = boards played since the last rare (eligible boards only). */
   function odds(opts) {

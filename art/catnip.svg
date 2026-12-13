@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" width="256" height="256">
+<title>Catnip</title>
+<circle cx="50" cy="52" r="45" fill="#D8F0C2"/>
+<circle cx="50" cy="52" r="45" fill="none" stroke="#9BCF7A" stroke-width="2" stroke-dasharray="3 5"/>
+<g stroke="#2B2A28" stroke-width="2.6" stroke-linejoin="round" stroke-linecap="round">
+<path d="M50,88 C50,72 51,58 50,40" fill="none" stroke="#3F7A2C" stroke-width="4"/>
+<path d="M50,64 C38,66 24,60 20,48 C33,44 46,50 50,64 Z" fill="#7CC35A"/>
+<path d="M50,64 C62,66 76,60 80,48 C67,44 54,50 50,64 Z" fill="#6DB34C"/>
+<path d="M50,44 C40,44 30,36 30,24 C42,23 50,32 50,44 Z" fill="#8ED16A"/>
+<path d="M50,44 C60,44 70,36 70,24 C58,23 50,32 50,44 Z" fill="#7CC35A"/>
+<path d="M50,30 C45,24 45,15 50,9 C55,15 55,24 50,30 Z" fill="#9EDB7B"/>
+</g>
+<g fill="none" stroke="#3F7A2C" stroke-width="1.4" stroke-linecap="round" opacity=".8">
+<path d="M48,62 C40,60 32,55 25,49"/><path d="M52,62 C60,60 68,55 75,49"/><path d="M49,42 C43,38 37,32 33,26"/><path d="M51,42 C57,38 63,32 67,26"/>
+</g>
+<g fill="#F4D27A" stroke="#C9A44C" stroke-width=".8">
+<path d="M18,26 l2,-5 l2,5 l5,2 l-5,2 l-2,5 l-2,-5 l-5,-2 z"/><path d="M80,74 l1.5,-4 l1.5,4 l4,1.5 l-4,1.5 l-1.5,4 l-1.5,-4 l-4,-1.5 z"/><path d="M78,20 l1.2,-3 l1.2,3 l3,1.2 l-3,1.2 l-1.2,3 l-1.2,-3 l-3,-1.2 z"/>
+</g>
+<g transform="translate(26 70)"><path d="M0,10 L2,0 L7,5 L13,5 L18,0 L20,10 C20,17 16,20 10,20 C4,20 0,17 0,10 Z" fill="#FFFBF2" stroke="#2B2A28" stroke-width="2"/><path d="M5,11 q2,-2 4,0 M11,11 q2,-2 4,0" fill="none" stroke="#2B2A28" stroke-width="1.6" stroke-linecap="round"/><path d="M8.5,15 q1.5,1.5 3,0" fill="none" stroke="#2B2A28" stroke-width="1.4" stroke-linecap="round"/></g>
+</svg>

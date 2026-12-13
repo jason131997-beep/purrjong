@@ -60,6 +60,21 @@
       document.body.appendChild(iframe);
     });
   }
+  function loadFrameWhen(url, pred, ms) {
+    return new Promise((resolve, reject) => {
+      const iframe = document.createElement('iframe');
+      iframe.style.cssText = 'width:430px;height:900px;border:0;display:block';
+      const timer = setTimeout(() => reject(new Error('timeout ' + url)), ms || 15000);
+      const poll = () => {
+        try { const w = iframe.contentWindow; if (w && w.document && pred(w)) { clearTimeout(timer); return resolve({ doc: w.document, win: w, iframe }); } }
+        catch (e) { clearTimeout(timer); return reject(e); }
+        setTimeout(poll, 60);
+      };
+      iframe.onload = () => setTimeout(poll, 60);
+      iframe.src = url;
+      document.body.appendChild(iframe);
+    });
+  }
   function snapshotStorage() {
     const data = {};
     for (let i = 0; i < localStorage.length; i++) {
@@ -84,13 +99,13 @@
 
     const neu = await loadFrame('/new/index.html?screen=home&notips');
     out.newHome = parseHome(neu.doc);
-    check('new game has 110 boards', out.newHome.count === 110, out.newHome.count);
+    check('new game has 220 boards', out.newHome.count === 220, out.newHome.count);
     check('cleared seals 1-80 survived the upgrade', out.newHome.done.length === 80 && out.newHome.done[0] === 1 && out.newHome.done[79] === 80, out.newHome.done.length);
     check('boards 1-81 are open after upgrade', out.newHome.open.length === 81 && out.newHome.open[80] === 81, { n: out.newHome.open.length, last: out.newHome.open[out.newHome.open.length - 1] });
-    check('boards 82-110 are locked', out.newHome.locked[0] === 82 && out.newHome.locked.length === 29, { first: out.newHome.locked[0], n: out.newHome.locked.length });
+    check('boards 82-220 are locked', out.newHome.locked[0] === 82 && out.newHome.locked.length === 139, { first: out.newHome.locked[0], n: out.newHome.locked.length });
     check('Play button continues at board 81', /Play Board 81/.test(out.newHome.play), out.newHome.play);
     const ch = Object.fromEntries(out.newHome.chapters.map((c) => [c.n, c.locked]));
-    check('chapters 1-9 open, 10-11 locked', ch[1] === false && ch[8] === false && ch[9] === false && ch[10] === true && ch[11] === true, ch);
+    check('chapters 1-9 open, 10-22 locked', ch[1] === false && ch[8] === false && ch[9] === false && ch[10] === true && ch[11] === true && ch[12] === true && ch[22] === true, ch);
     const saved = JSON.parse(localStorage.getItem(STORE) || 'null');
     check('fish still 880 after new build loaded', saved && saved.fish === 880, saved && saved.fish);
     check('cleared still 80 after new build loaded', saved && Object.keys(saved.cleared).filter((k) => saved.cleared[k]).length === 80, saved && Object.keys(saved.cleared || {}).length);
@@ -100,13 +115,13 @@
     // 2. Fresh profile (?fresh): 1-80 open, 81+ locked, Play is board 1
     const fresh = await loadFrame('/new/index.html?screen=home&notips&fresh');
     out.fresh = parseHome(fresh.doc);
-    check('fresh profile still has 110 boards', out.fresh.count === 110, out.fresh.count);
+    check('fresh profile has 220 boards', out.fresh.count === 220, out.fresh.count);
     check('fresh profile: 1-80 open (not locked)', out.fresh.open.length === 80 && out.fresh.open[0] === 1 && out.fresh.open[79] === 80, { n: out.fresh.open.length, first: out.fresh.open[0], last: out.fresh.open[out.fresh.open.length - 1] });
-    check('fresh profile: 81-110 locked', out.fresh.locked[0] === 81 && out.fresh.locked.length === 30, { first: out.fresh.locked[0], n: out.fresh.locked.length });
+    check('fresh profile: 81-220 locked', out.fresh.locked[0] === 81 && out.fresh.locked.length === 140, { first: out.fresh.locked[0], n: out.fresh.locked.length });
     check('fresh profile: Play Board 1', /Play Board 1/.test(out.fresh.play), out.fresh.play);
     check('fresh profile: no cleared seals', out.fresh.done.length === 0, out.fresh.done.length);
     const fch = Object.fromEntries(out.fresh.chapters.map((c) => [c.n, c.locked]));
-    check('fresh profile: chapters 1-8 open, 9-11 locked', fch[8] === false && fch[9] === true, fch);
+    check('fresh profile: chapters 1-8 open, 9-22 locked', fch[8] === false && fch[9] === true && fch[12] === true && fch[22] === true, fch);
     fresh.iframe.remove();
 
     // 3. Stars-only save (cleared missing) is recovered
@@ -135,6 +150,32 @@
     check('broken purrjong.v2 left in place', localStorage.getItem(STORE) === '{not json', localStorage.getItem(STORE));
     check('broken save copied to sidecar', (localStorage.getItem(STORE + '.broken') || '').startsWith('{not json'), snapshotStorage());
     bro.iframe.remove();
+
+    // 6. v5.6: a mid-board classic save written by the previous build resumes exactly (no data loss)
+    localStorage.clear();
+    localStorage.setItem(STORE, JSON.stringify(preMergeSave(false)));
+    const oldPlay = await loadFrameWhen('/old/index.html?board=12&moves=8&notips', (w) => { try { const s = JSON.parse(w.localStorage.getItem(STORE) || 'null'); return s && s.current && s.current.state && s.current.state.taps === 8; } catch (e) { return false; } });
+    const before = JSON.parse(localStorage.getItem(STORE));
+    oldPlay.iframe.remove();
+    const resumed = await loadFrameWhen('/new/index.html?notips', (w) => w.__purr && w.__purr.game && w.__purr.board && w.__purr.board.boardId === 12);
+    const gs = resumed.win.__purr.game.serialize();
+    check('old mid-board save resumes on board 12', resumed.win.__purr.board.boardId === 12);
+    check('resumed board: same faces, board and shelf', JSON.stringify([gs.faces, gs.present, gs.tray, gs.taps]) === JSON.stringify([before.current.state.faces, before.current.state.present, before.current.state.tray, before.current.state.taps]));
+    check('resumed board: undo still works', (() => { const g = resumed.win.__purr.game; const h = g.undo(); return !!h && g.taps === 7; })());
+    const after = JSON.parse(localStorage.getItem(STORE));
+    check('profile kept: fish, stars, album, cleared, tips, daily', ['fish', 'stars', 'album', 'cleared', 'tipsSeen', 'daily', 'best', 'hints', 'shuffles'].every((k) => JSON.stringify(after[k]) === JSON.stringify(before[k])), ['fish', 'stars', 'album', 'cleared', 'tipsSeen'].filter((k) => JSON.stringify(after[k]) !== JSON.stringify(before[k])));
+    resumed.iframe.remove();
+
+    // 7. v5.6: a player who cleared all 110 boards continues at 111
+    localStorage.clear();
+    const s110 = preMergeSave(false); for (let i = 81; i <= 110; i++) { s110.cleared[i] = true; s110.stars[i] = 2; }
+    localStorage.setItem(STORE, JSON.stringify(s110));
+    const h110 = await loadFrame('/new/index.html?screen=home&notips');
+    out.all110 = parseHome(h110.doc);
+    check('all-110 save: 1-111 open, 112-220 locked', out.all110.open.length === 111 && out.all110.locked[0] === 112 && out.all110.locked.length === 109, { open: out.all110.open.length, first: out.all110.locked[0] });
+    check('all-110 save: Play Board 111', /Play Board 111/.test(out.all110.play), out.all110.play);
+    check('all-110 save: 110 cleared seals', out.all110.done.length === 110, out.all110.done.length);
+    h110.iframe.remove();
 
     out.failed = out.tests.filter((t) => !t.ok).length;
     document.getElementById('results').textContent = JSON.stringify(out, null, 2);

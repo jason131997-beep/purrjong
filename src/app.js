@@ -1,6 +1,8 @@
 /* Purrjong browser prototype UI. Rules live in core.js; this file is view + persistence + juice.
    v4: Vita-style shelf play (tap a free cat onto a 4-slot shelf; two matching cats break), Vita-style undo,
-   synthesized SFX + offline-rendered music (src/audio.js), haptics (src/haptics.js). */
+   synthesized SFX + offline-rendered music (src/audio.js), haptics (src/haptics.js).
+   v5.6: board mechanics on boards 111-220 (sleeping cats, yarn-wrapped cats, catnip wildcards, tight-shelf boards).
+   The rules live in core.js; this file draws them, explains each once, and shows a chip row for the active ones. */
 (function () {
   'use strict';
   const D = window.PURRJONG_DATA, C = window.PurrjongCore;
@@ -230,7 +232,10 @@
   }
 
   // ---------------------------------------------------------------- helpers
-  const art = (face) => `art/cats/${face}.svg`;
+  const art = (face) => (face === C.NIP ? 'art/catnip.svg' : `art/cats/${face}.svg`);
+  /** Art for a match key (a bound catnip plays as this): a cat id, or a bonus set shown by its first member. */
+  const keyArt = (k) => art(C.BONUS_SETS[k] ? C.BONUS_SETS[k][0] : k);
+  const keyName = (k) => (C.BONUS_SETS[k] ? (k === 'seasons' ? 'any Season cat' : 'any Lucky cat') : ((CATS[k] || {}).name || k));
   let toastTimer = 0;
   function toast(msg, ms) {
     const t = $('toast'); t.textContent = msg; t.classList.add('show');
@@ -284,7 +289,19 @@
     return `<button class="bcard${seasons ? ' seasons' : ''}${lucky ? ' lucky' : ''}${cleared ? ' done' : ''}${!cleared && b.boardId === next ? ' is-next' : ''}${opening ? ' unlocking' : ''}" data-board="${b.boardId}">
         ${opening ? `<span class="lock-pop" aria-hidden="true">${LOCK_SVG}</span>` : ''}${cleared ? '<div class="mini-seal">Cleared</div>' : ''}
         <div class="num">${b.boardId}</div>${shapeSVG(l)}<div class="nm">${l.name}</div>
-        <div class="meta">${plural(l.tileCount, 'tile')} · ${plural(l.layers, 'layer')}${bonusLabel}</div>${cleared || b.hard || badge ? `<div class="bfoot">${badge}${cleared ? `<span class="stars" aria-label="${st} of 3 stars">${starStr(st)}</span>` : ''}${b.hard ? '<span class="hard-badge">Hard</span>' : ''}</div>` : ''}${bt ? `<div class="btime" aria-label="Best time ${fmtTime(bt)}">⏱ ${fmtTime(bt)}</div>` : ''}</button>`;
+        <div class="meta">${plural(l.tileCount, 'tile')} · ${plural(l.layers, 'layer')}${bonusLabel}</div>${mechIcons(b)}${cleared || b.hard || badge ? `<div class="bfoot">${badge}${cleared ? `<span class="stars" aria-label="${st} of 3 stars">${starStr(st)}</span>` : ''}${b.hard ? '<span class="hard-badge">Hard</span>' : ''}</div>` : ''}${bt ? `<div class="btime" aria-label="Best time ${fmtTime(bt)}">⏱ ${fmtTime(bt)}</div>` : ''}</button>`;
+  }
+  /** v5.6 mechanic chips (board cards, the play screen): only boards that use them show any. */
+  const MECHS = [
+    { id: 'tight', on: (b) => C.boardSlots(b) < C.TRAY_SLOTS, ico: '🧺', name: 'Tight shelf', short: 'Tight Shelf · 3 slots' },
+    { id: 'sleep', on: (b) => !!b.sleep, ico: '💤', name: 'Sleeping cats', short: 'Sleeping' },
+    { id: 'yarn', on: (b) => !!b.yarn, ico: '🧶', name: 'Yarn-wrapped cats', short: 'Yarn' },
+    { id: 'catnip', on: (b) => !!b.catnip, ico: '🌿', name: 'Catnip wildcards', short: 'Catnip' },
+  ];
+  const boardMechs = (b) => (b ? MECHS.filter((m) => m.on(b)) : []);
+  function mechIcons(b) {
+    const ms = boardMechs(b);
+    return ms.length ? `<div class="mech-icons" aria-label="${ms.map((m) => m.name).join(', ')}">${ms.map((m) => `<i class="mi mi-${m.id}" title="${m.name}">${m.ico}</i>`).join('')}</div>` : '';
   }
   function albumTotals() {
     const metAll = params.has('albumAll');
@@ -313,7 +330,7 @@
       const opening = justUnlocked != null && justUnlocked === ch.from;
       return `<section class="chapter${lk.locked ? ' is-locked' : ''}" id="chapter-${ch.n}" data-chapter="${ch.n}">
         <header class="chap chap-${ch.scene}${lk.locked ? ' locked' : ''}${opening ? ' opening' : ''}" style="--scene:url('${new URL(`art/scenes/${ch.scene}.svg`, location.href).href}')">
-          <div class="chap-body"><small>Chapter ${ch.n}${fresh ? ' <i class="chap-new">New</i>' : ''}</small><b>${ch.name}</b>
+          <div class="chap-body"><small>Chapter ${ch.n}${fresh ? ' <i class="chap-new">New</i>' : ''}</small><b>${ch.name}</b>${ch.mechNote ? `<i class="chap-mech">${ch.mechNote}</i>` : ''}
           ${lk.locked ? `<span class="chap-lock">${LOCK_SVG}Unlocks after Board ${lk.after}</span>` : `<span>Boards ${ch.from}–${ch.to} · ${done}/${bs.length} cleared · <em>★ ${stars}/${bs.length * 3}</em></span>`}</div>
           ${cats ? `<div class="chap-cats${lk.locked ? ' locked' : ''}" aria-label="${lk.locked ? 'Cats you will meet in this chapter' : 'New cats'}">${cats}</div>` : ''}
           ${lk.locked ? '' : `<div class="chap-bar"><i style="width:${Math.round((done / bs.length) * 100)}%"></i></div>`}
@@ -535,6 +552,7 @@
     show('play');
     hideSheets(); $('win').hidden = true;
     clockAt = null; clockTick();
+    setupShelf();
     buildBoard();
     refresh();
     renderTrayInstant();
@@ -633,7 +651,7 @@
     if (!board || board.boardId > 3 || coachStage !== 1) return;
     coachStage = 2;
     const k = game.tray.includes(tile) ? tile : -1;
-    const twin = k < 0 ? null : game.legalTaps().find((j) => C.facesMatch(game.faces[j], game.faces[k]));
+    const twin = k < 0 ? null : game.legalTaps().find((j) => game.sameKey(j, k));
     if (twin != null) showCoach(twin, 'Now tap its twin: the pair pops!');
     else markCoachDone();
   }
@@ -696,6 +714,7 @@
     if (ci >= 0 && game.isFree(ci)) showCoach(ci, null, cu); // re-checked live: never re-paw a cat that got covered
   }
   function refresh() {
+    const loose = game.mech && game.yarnLoose();
     for (let i = 0; i < els.length; i++) {
       const e = els[i], face = skin(game.faces[i]);
       if (e.dataset.face !== face) {
@@ -716,6 +735,7 @@
       e.classList.toggle('lift', lifted.has(i));
       const free = present && game.isFree(i);
       e.classList.toggle('blocked', present && !free);
+      if (game.mech) drawMech(i, e, present, drawn, loose);
     }
     const left = game.remaining, total = game.tileCount;
     $('tilesLeft').textContent = `${left} left`;
@@ -735,6 +755,54 @@
     $('shelf').classList.toggle('full', n >= game.slots);
   }
   function persist() { P.current.state = game.serialize(); save(); }
+  /** v5.6: shelf slots follow the board (3 on tight-shelf boards) and the chip row lists the board's mechanics. */
+  function setupShelf() {
+    const n = game.slots, sl = $('slots');
+    if (sl.children.length !== n) sl.innerHTML = '<div class="slot"></div>'.repeat(n);
+    $('shelf').classList.toggle('tight', n < C.TRAY_SLOTS);
+    $('shelf').setAttribute('aria-label', n < C.TRAY_SLOTS ? `Tight shelf, ${n} slots` : 'Shelf');
+    const ms = boardMechs(board), row = $('mechRow');
+    row.hidden = !ms.length;
+    row.innerHTML = ms.map((m) => `<button class="mech-chip mc-${m.id}" data-mech="${m.id}" aria-label="${m.name}: how it works"><i aria-hidden="true">${m.ico}</i>${m.short}</button>`).join('');
+  }
+  $('mechRow').addEventListener('click', (e) => { const b = e.target.closest('[data-mech]'); if (!b || !game || busy) return; sfx('click'); tipCard(b.dataset.mech, { force: true }); });
+  /** v5.6: sleeping blanket, yarn wrap + counter, catnip glow + "plays as" badge, all from the live core state. */
+  function drawMech(i, e, present, drawn, loose) {
+    const hid = present && game.isHidden(i);
+    if (e.classList.contains('sleeping') !== hid) {
+      e.classList.toggle('sleeping', hid);
+      if (hid && !e.querySelector('.zz')) { const z = document.createElement('i'); z.className = 'zz'; z.setAttribute('aria-hidden', 'true'); z.innerHTML = '<b>z</b><b>z</b><b>z</b>'; e.appendChild(z); }
+      if (!hid && e.dataset.mk && drawn && !RM()) anim(e, [{ transform: 'scaleX(.06)', filter: 'brightness(1.2)' }, { transform: 'scaleX(1.04)', offset: 0.7 }, { transform: 'none', filter: 'none' }], { duration: 340, easing: EASE.out });
+    }
+    if (hid) e.setAttribute('aria-label', 'Sleeping cat');
+    const yl = present ? game.yarnLeft(i) : 0;
+    let y = e.querySelector('.yarn:not(.unwrap)');
+    if (yl > 0) {
+      if (!y) { y = document.createElement('i'); y.className = 'yarn'; y.innerHTML = '<b></b>'; e.appendChild(y); }
+      const b = y.querySelector('b');
+      if (b.textContent !== String(yl)) { if (b.textContent && !RM()) anim(b, [{ transform: 'scale(1.5)' }, { transform: 'none' }], { duration: 260, easing: EASE.spring }); b.textContent = String(yl); }
+      y.classList.toggle('loose', !!loose);
+      e.classList.add('yarned');
+      if (!hid) e.setAttribute('aria-label', `${(CATS[game.faces[i]] || {}).name || 'Cat'}, wrapped in yarn: ${yl} more ${yl === 1 ? 'match' : 'matches'}`);
+    } else {
+      e.classList.remove('yarned');
+      if (y) {
+        if (RM() || !drawn || !e.dataset.mk) y.remove();
+        else { y.classList.add('unwrap'); anim(y, [{ opacity: 1, transform: 'none' }, { opacity: 0, transform: 'scale(1.3) rotate(24deg)' }], { duration: 440, easing: EASE.out }).then(() => y.remove()); }
+      }
+    }
+    const isNip = game.faces[i] === C.NIP;
+    e.classList.toggle('catnip', isNip);
+    const bk = isNip && game.nipBind && game.nipBind !== C.NIP_DONE ? game.nipBind : null;
+    let nb = e.querySelector('.nip-bound');
+    if (bk) {
+      if (!nb) { nb = document.createElement('i'); nb.className = 'nip-bound'; nb.innerHTML = '<img alt="">'; e.appendChild(nb); if (e.dataset.mk && !RM()) anim(nb, [{ transform: 'scale(0)' }, { transform: 'scale(1.2)', offset: 0.7 }, { transform: 'none' }], { duration: 360, easing: EASE.out }); }
+      if (nb.dataset.k !== bk) { nb.dataset.k = bk; nb.querySelector('img').src = keyArt(skin(bk)); }
+      if (!hid) e.setAttribute('aria-label', `Catnip, now matches ${keyName(bk)}`);
+    } else if (nb) nb.remove();
+    if (isNip && !bk && !hid) e.setAttribute('aria-label', 'Catnip wildcard');
+    e.dataset.mk = '1';
+  }
 
   // ---------------------------------------------------------------- shelf view (fly layer)
   const fly = $('fly');
@@ -756,7 +824,7 @@
     face = skin(face);
     const el = document.createElement('div'); el.className = 'tt';
     const tier = (CATS[face] && CATS[face].rarity) || '';
-    const f = document.createElement('div'); f.className = 'tile tface' + (CATS[face] && CATS[face].bonusSet ? ' bonus' : '') + (tier ? ' rare' : '');
+    const f = document.createElement('div'); f.className = 'tile tface' + (CATS[face] && CATS[face].bonusSet ? ' bonus' : '') + (tier ? ' rare' : '') + (face === C.NIP ? ' catnip' : '');
     if (tier) f.dataset.tier = tier;
     f.style.setProperty('--tw', ttw() + 'px');
     f.innerHTML = `<img alt="" draggable="false" src="${art(face)}"><span class="mark">${markFor(face)}</span>${tier ? '<i class="glint"></i>' : ''}`;
@@ -944,7 +1012,7 @@
       if (job.coachTwin) coachTwin(i);
       if (job.warn) {
         sfx('warn'); if (!job.pre) buzz('warn');
-        if (!tipCard('shelf3') && !(P.coachDone = P.coachDone || {}).warn) { P.coachDone.warn = true; save(); tip('3 of 4 slots used: a 4th cat without a pair ends the round!', 3200); }
+        if (!tipCard('shelf3') && !(P.coachDone = P.coachDone || {}).warn) { P.coachDone.warn = true; save(); tip(`${game.slots - 1} of ${game.slots} slots used: one more cat without a pair ends the round!`, 3200); }
       }
       return;
     }
@@ -1001,6 +1069,13 @@
       return;
     }
     if (game.over) { showDead(); return; } // round is over: board input is locked until Revive / Retry
+    if (game.yarn[i] && game.yarnLocked(i)) { // v5.6: still wrapped in yarn
+      const e = els[i], n = game.yarnLeft(i); e.classList.remove('wiggle'); void e.offsetWidth; e.classList.add('wiggle');
+      setTimeout(() => e.classList.remove('wiggle'), 700);
+      sfx('blocked'); buzz('blocked');
+      if (!tipCard('yarn')) toast(`Wrapped in yarn: ${n} more ${n === 1 ? 'match' : 'matches'} to unwrap`, 2200);
+      return;
+    }
     if (!game.canTap(i)) return;
     clearHint();
     if (coachStage === 1) hideCoach(); // the paw leaves with the tap; coachTwin then finds a free twin live
@@ -1021,7 +1096,7 @@
         P.rares[rare.id] = (P.rares[rare.id] || 0) + 1;
         job.rare = rare;
         if (first) { job.newRare = true; P.current.newRares = (P.current.newRares || []).concat(rare.id); }
-      } else for (const f of [game.faces[i], game.faces[r.partner]]) P.album[f] = (P.album[f] || 0) + (CATS[f] && CATS[f].bonusSet ? 1 : 0.5);
+      } else for (const f of [game.faces[i], game.faces[r.partner]]) if (f !== C.NIP) P.album[f] = (P.album[f] || 0) + (CATS[f] && CATS[f].bonusSet ? 1 : 0.5);
       if (coachStage === 2 || coachStage === 1) markCoachDone();
     } else {
       if (coachStage === 1) job.coachTwin = true;
@@ -1038,6 +1113,8 @@
     persist();
     refresh();
     enqueue(job);
+    if (r.bound) { const k = r.bound; setTimeout(() => { if (game && game.nipBind === k) tip(`🌿 Catnip! The other catnip now matches ${keyName(k)}.`, 3400); }, RM() ? 0 : 420); }
+    else if (game.isNip(i) && !r.broke && !tipCard('catnip')) tip('🌿 Catnip waits on the shelf: the next cat you tap pairs with it.', 3000);
     if (game.over) {
       // the sheet normally opens when the landing animation finishes (onIdle); this is the safety net
       const g0 = gen;
@@ -1198,7 +1275,7 @@
     if (!withT.length && h.safe && !h.onTray) {
       // show the pair: a free twin that still keeps a win open after both taps (checked, then undone)
       for (let u = 0; u < game.tileCount && !withT.length; u++) {
-        if (u === h.tile || !game.present[u] || !game.isFree(u) || !C.facesMatch(game.faces[u], game.faces[h.tile])) continue;
+        if (u === h.tile || !game.present[u] || !game.isFree(u) || !game.sameKey(u, h.tile) || game.keyOf(u) === C.WILD || !game.canTap(u)) continue;
         const r1 = game.tap(h.tile); if (!r1) break;
         const r2 = game.over ? null : game.tap(u);
         const ok = r2 && !game.over && game.isSolvable(6000) === true;
@@ -1590,10 +1667,16 @@
   }
   function tipDef(key, ctx) {
     ctx = ctx || {};
-    const present = (f) => { const r = []; for (let i = 0; i < game.tileCount; i++) if (game.present[i] && f(game.faces[i])) r.push(i); return r; };
+    const present = (f) => { const r = []; for (let i = 0; i < game.tileCount; i++) if (game.present[i] && !game.isHidden(i) && f(game.faces[i])) r.push(i); return r; };
+    const spots = (f) => { const r = []; for (let i = 0; i < game.tileCount; i++) if (game.present[i] && f(i)) r.push(i); return r.slice(0, 6); };
+    const isNew = (id) => board && board.mechIntro === id ? 'New: ' : '';
     switch (key) {
       case 'blocked': return { title: 'That cat is stuck', text: ctx.why === 'covered' ? "Something's on top of it. Tap the cat on top first." : "Both of its sides are blocked. Clear a cat next to it first.", sub: 'Free cats have nothing on top and an open left or right side.', tiles: [ctx.tile].concat(blockersOf(ctx.tile)) };
-      case 'shelf3': return { title: 'Careful: 3 on the shelf', text: 'One more cat without a match fills the shelf and ends the round.', sub: 'Next, tap a cat that matches one on the shelf.', shelf: true };
+      case 'shelf3': return { title: `Careful: ${game.slots - 1} on the shelf`, text: 'One more cat without a match fills the shelf and ends the round.', sub: 'Next, tap a cat that matches one on the shelf.', shelf: true };
+      case 'sleep': return { title: isNew('sleep') + '💤 Sleeping cats', text: 'Cats under a blanket are napping. They stay face-down while something blocks them, and wake up the moment they are free.', sub: 'You only find out who they are once you uncover them. Undo tucks them back in.', tiles: spots((i) => game.isHidden(i)) };
+      case 'yarn': return { title: isNew('yarn') + '🧶 Yarn-wrapped cats', text: "A cat wrapped in yarn can't be tapped yet. Its number is how many more matches it needs: every pair you pop counts down.", sub: 'If every free cat is still wrapped, the yarn loosens so you can never get stuck.', tiles: spots((i) => game.yarnLeft(i) > 0) };
+      case 'catnip': return { title: isNew('catnip') + '🌿 Catnip wildcards', text: 'Catnip pairs with the oldest cat on your shelf, or waits there and pairs with the next cat you tap. Two catnips also match each other.', sub: 'When a catnip takes a cat, the other catnip becomes that cat, so every cat can still be matched.', art: [C.NIP], tiles: spots((i) => game.isNip(i) && !game.isHidden(i)) };
+      case 'tight': return { title: isNew('tight') + '🧺 Tight shelf', text: `This shelf has only ${game.slots} slots: at most ${game.slots - 1} cats can wait. One more cat without a match ends the round.`, sub: 'Match quickly and keep the shelf light.', shelf: true };
       case 'revive': return { title: 'Shelf full: round over', text: '<b>Revive</b> sends the shelf cats back to their spots so you can keep going. Free once per board, then it costs fish.', sub: 'Or Retry to start the board fresh.', shelf: true, sheet: true };
       case 'seasons': return { title: 'Season cats', text: 'Any two Season cats match each other: spring with autumn works!', art: C.BONUS_SETS.seasons, tiles: present((f) => C.BONUS_SETS.seasons.includes(f)) };
       case 'lucky': return { title: 'Lucky cats', text: 'Any two Lucky cats match each other, whatever their colour.', art: C.BONUS_SETS.lucky, tiles: present((f) => C.BONUS_SETS.lucky.includes(f)) };
@@ -1608,7 +1691,8 @@
   const tipsSeen = () => (P.tipsSeen = P.tipsSeen || {});
   /** Show a one-time tip card (queued if one is up). Returns true if it will show. */
   function tipCard(key, ctx) {
-    if (noTips || tipsSeen()[key] || !game || $('play').hidden) return false;
+    const force = !!(ctx && ctx.force); // a mechanic chip re-opens its card on demand
+    if ((noTips && !force) || (tipsSeen()[key] && !force) || !game || $('play').hidden) return false;
     if (tipOpen === key || tipQueue.some((q) => q.key === key)) return true;
     tipQueue.push({ key, ctx });
     if (!tipOpen) setTimeout(nextTip, 0);
@@ -1675,6 +1759,7 @@
     if (noTips || !board || game.taps !== 0) return [];
     const out = [];
     if (!board.isDaily && board.boardId > DIM_UNTIL && !P.settings.showBlocked && !tipsSeen().undim) out.push('undim');
+    for (const m of boardMechs(board)) if (!tipsSeen()[m.id]) out.push(m.id); // v5.6: each mechanic explained once
     if (board.hard && !tipsSeen().hard) out.push('hard');
     if (game.faces.some((f) => C.BONUS_SETS.seasons.includes(f)) && !tipsSeen().seasons) out.push('seasons');
     if (game.faces.some((f) => C.BONUS_SETS.lucky.includes(f)) && !tipsSeen().lucky) out.push('lucky');
@@ -1799,7 +1884,7 @@
     get game() { return game; }, tap: onTap, undo, hint, shuffle, idle, flush,
     get busy() { return busy || running; }, get vt() { return vt.map((e) => e.tile); },
     get rare() { return rare; }, get hintMarks() { return hintMarks; }, get profile() { return P; },
-    get tipOpen() { return tipOpen; }, clockRunning, openHowto,
+    get tipOpen() { return tipOpen; }, clockRunning, openHowto, get els() { return els; }, get board() { return board; }, refresh, finish, revive, closeTip, C,
     get coach() { return { tile: coachI, under: coachU, stage: coachStage }; }, openFish, openStore, MON, MZ, devStatus,
     PG, startBoard, boardOpen, dailyOpen, renderHome, homeTarget, get justUnlocked() { return justUnlocked; },
   };
